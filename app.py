@@ -80,13 +80,21 @@ class App:
     def _style(self):
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("Treeview", background=PANEL, foreground=TEXT, fieldbackground=PANEL,
-                        rowheight=32, borderwidth=0, font=("Segoe UI", 9))
-        style.configure("Treeview.Heading", background=PANEL2, foreground=MUTED,
-                        relief="flat", font=("Segoe UI", 9, "bold"))
-        style.map("Treeview", background=[("selected", ACCENT2)], foreground=[("selected", "white")])
-        style.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=TEXT, arrowcolor=TEXT)
-        style.configure("TCheckbutton", background=BG, foreground=MUTED)
+        style.configure("Treeview", background="#151b29", foreground=TEXT,
+                        fieldbackground="#151b29", rowheight=39, borderwidth=0,
+                        font=("Segoe UI", 9))
+        style.configure("Treeview.Heading", background="#20283a", foreground="#aeb8cc",
+                        relief="flat", borderwidth=0, padding=(10, 12),
+                        font=("Segoe UI", 8, "bold"))
+        style.map("Treeview", background=[("selected", "#5947b8")],
+                  foreground=[("selected", "white")])
+        style.configure("Vertical.TScrollbar", background="#20283a",
+                        troughcolor="#151b29", bordercolor="#151b29",
+                        arrowcolor="#aeb8cc")
+        style.configure("TCombobox", fieldbackground="#20283a", background="#20283a",
+                        foreground=TEXT, arrowcolor=TEXT, padding=6)
+        style.map("TCombobox", fieldbackground=[("readonly", "#20283a")],
+                  foreground=[("readonly", TEXT)])
 
     def label(self, parent, text, size=10, color=TEXT, bold=False):
         return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=color,
@@ -99,90 +107,164 @@ class App:
             padx=13, pady=9, font=("Segoe UI", 9, "bold"), cursor="hand2")
 
     def _build(self):
-        header = tk.Frame(self.root, bg=BG)
-        header.pack(fill="x", padx=22, pady=(16, 10))
-        tk.Label(header, text="♫", bg=BG, fg=ACCENT, font=("Segoe UI", 28, "bold")).pack(side="left")
-        titlebox = tk.Frame(header, bg=BG)
-        titlebox.pack(side="left", padx=10)
-        self.label(titlebox, "UNIVERSAL MUSIC", 17, TEXT, True).pack(anchor="w")
-        self.label(titlebox, "DOWNLOAD MANAGER  •  WINDOWS", 8, MUTED, True).pack(anchor="w")
-        self.label(header, "Поиск  ·  Плейлисты  ·  Загрузки", 9, MUTED).pack(side="right", pady=12)
+        self.root.configure(bg="#0b0e16")
+        self.root.geometry("1360x850")
+        self.root.minsize(1080, 700)
 
-        main = tk.Frame(self.root, bg=BG)
-        main.pack(fill="both", expand=True, padx=22, pady=7)
-        sidebar = tk.Frame(main, bg=PANEL, width=220)
-        sidebar.pack(side="left", fill="y", padx=(0, 14))
+        # Top brand bar
+        header = tk.Frame(self.root, bg="#0b0e16")
+        header.pack(fill="x", padx=28, pady=(20, 16))
+        brandmark = tk.Frame(header, bg="#765cf0", width=44, height=44)
+        brandmark.pack(side="left")
+        brandmark.pack_propagate(False)
+        tk.Label(brandmark, text="♫", bg="#765cf0", fg="white",
+                 font=("Segoe UI", 24, "bold")).pack(expand=True)
+        titlebox = tk.Frame(header, bg="#0b0e16")
+        titlebox.pack(side="left", padx=13)
+        tk.Label(titlebox, text="UNIVERSAL", bg="#0b0e16", fg="#f7f7fc",
+                 font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(titlebox, text="MUSIC  /  DOWNLOAD STUDIO", bg="#0b0e16", fg="#8993aa",
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(1, 0))
+        righthead = tk.Frame(header, bg="#0b0e16")
+        righthead.pack(side="right", pady=5)
+        tk.Label(righthead, text="●  3 ИСТОЧНИКА ПОДКЛЮЧЕНО", bg="#14251f", fg="#61d6a5",
+                 padx=12, pady=7, font=("Segoe UI", 8, "bold")).pack(side="right")
+
+        # Main two-column workspace
+        workspace = tk.Frame(self.root, bg="#0b0e16")
+        workspace.pack(fill="both", expand=True, padx=28, pady=(0, 18))
+        sidebar = tk.Frame(workspace, bg="#121725", width=238,
+                           highlightthickness=1, highlightbackground="#20283a")
+        sidebar.pack(side="left", fill="y", padx=(0, 18))
         sidebar.pack_propagate(False)
-        self.label(sidebar, "ТВОЯ МУЗЫКА", 9, MUTED, True).pack(anchor="w", padx=16, pady=(18, 10))
-        self.button(sidebar, "⌕  Поиск музыки", lambda: self.search_entry.focus_set(), True).pack(fill="x", padx=12, pady=4)
-        self.label(sidebar, "ПЛЕЙЛИСТЫ", 9, MUTED, True).pack(anchor="w", padx=16, pady=(24, 8))
-        self.playlist_list = tk.Listbox(sidebar, bg=PANEL, fg=TEXT, selectbackground=ACCENT2,
-            selectforeground="white", relief="flat", highlightthickness=0, font=("Segoe UI", 10),
-            activestyle="none", height=12)
-        self.playlist_list.pack(fill="x", padx=10)
+
+        tk.Label(sidebar, text="ТВОЯ БИБЛИОТЕКА", bg="#121725", fg="#7f8aa2",
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=18, pady=(22, 12))
+        self.button(sidebar, "⌕   Поиск музыки", lambda: self.search_entry.focus_set(), True).pack(
+            fill="x", padx=13, pady=(0, 7))
+        tk.Label(sidebar, text="КОЛЛЕКЦИЯ", bg="#121725", fg="#7f8aa2",
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=18, pady=(24, 9))
+        self.playlist_list = tk.Listbox(sidebar, bg="#121725", fg="#d9deeb",
+            selectbackground="#5947b8", selectforeground="white", relief="flat",
+            highlightthickness=0, font=("Segoe UI", 9), activestyle="none", height=12,
+            borderwidth=0)
+        self.playlist_list.pack(fill="x", padx=12)
         self.playlist_list.bind("<<ListboxSelect>>", self._select_playlist)
-        self.button(sidebar, "+  Новый плейлист", self._new_playlist).pack(fill="x", padx=12, pady=(8, 4))
-        self.button(sidebar, "Папка загрузок", self._choose_folder).pack(fill="x", padx=12, pady=(22, 4))
-        self.label(sidebar, "ИСТОЧНИКИ ПОИСКА", 9, MUTED, True).pack(anchor="w", padx=16, pady=(22, 6))
-        for name, color in [("Deezer · каталог", GREEN), ("Audius · загрузки", GREEN),
-                            ("Internet Archive · архив", GREEN)]:
-            self.label(sidebar, name, 9, color, True).pack(anchor="w", padx=16, pady=3)
-        self.label(sidebar, "Популярные каталоги и независимая музыка. Не каждый найденный трек доступен для скачивания.",
-                   8, MUTED).pack(anchor="w", padx=16, pady=(8, 4))
+        self.button(sidebar, "＋  Создать плейлист", self._new_playlist).pack(
+            fill="x", padx=13, pady=(10, 6))
+        self.button(sidebar, "↗  Папка загрузок", self._choose_folder).pack(
+            fill="x", padx=13, pady=(5, 0))
 
-        content = tk.Frame(main, bg=BG)
+        sourcecard = tk.Frame(sidebar, bg="#192235", highlightthickness=1,
+                              highlightbackground="#263149")
+        sourcecard.pack(fill="x", padx=12, pady=(28, 12))
+        tk.Label(sourcecard, text="ИСТОЧНИКИ", bg="#192235", fg="#8995ad",
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=13, pady=(13, 9))
+        for name, detail in [("Deezer", "Каталог релизов"), ("Audius", "Доступные загрузки"),
+                             ("Internet Archive", "Архив аудио")]:
+            line = tk.Frame(sourcecard, bg="#192235")
+            line.pack(fill="x", padx=13, pady=4)
+            tk.Label(line, text="●", bg="#192235", fg="#5bd5a0",
+                     font=("Segoe UI", 8)).pack(side="left")
+            tk.Label(line, text=name, bg="#192235", fg="#e1e6f2",
+                     font=("Segoe UI", 9, "bold")).pack(side="left", padx=7)
+            tk.Label(sourcecard, text=detail, bg="#192235", fg="#7f8aa2",
+                     font=("Segoe UI", 8)).pack(anchor="w", padx=27, pady=(0, 3))
+        tk.Label(sidebar, text="Поиск объединяет каталоги.\nЗагрузка зависит от возможностей\nконкретного источника.",
+                 bg="#121725", fg="#77839b", justify="left",
+                 font=("Segoe UI", 8)).pack(anchor="w", padx=18, pady=(5, 0))
+
+        # Main content area
+        content = tk.Frame(workspace, bg="#0b0e16")
         content.pack(side="left", fill="both", expand=True)
-        self.label(content, "Найди музыку", 22, TEXT, True).pack(anchor="w", pady=(2, 3))
-        self.label(content, "Сначала точные совпадения, затем популярные и похожие результаты.",
-                   9, MUTED).pack(anchor="w", pady=(0, 13))
-        searchrow = tk.Frame(content, bg=BG)
-        searchrow.pack(fill="x", pady=(0, 10))
+        hero = tk.Frame(content, bg="#0b0e16")
+        hero.pack(fill="x", pady=(2, 15))
+        tk.Label(hero, text="Найди свою музыку", bg="#0b0e16", fg="#f4f5fb",
+                 font=("Segoe UI", 25, "bold")).pack(anchor="w")
+        tk.Label(hero, text="Точные совпадения — наверху. Популярные релизы — выше похожих результатов.",
+                 bg="#0b0e16", fg="#929db3", font=("Segoe UI", 9)).pack(anchor="w", pady=(5, 0))
+
+        searchcard = tk.Frame(content, bg="#151b29", highlightthickness=1,
+                              highlightbackground="#263149")
+        searchcard.pack(fill="x", pady=(0, 13))
+        tk.Label(searchcard, text="ПОИСК ПО НАЗВАНИЮ, ИСПОЛНИТЕЛЮ ИЛИ АЛЬБОМУ",
+                 bg="#151b29", fg="#9ba6bc", font=("Segoe UI", 8, "bold")).pack(
+                     anchor="w", padx=16, pady=(13, 7))
+        searchrow = tk.Frame(searchcard, bg="#151b29")
+        searchrow.pack(fill="x", padx=14, pady=(0, 13))
         self.search_var = tk.StringVar()
-        self.search_entry = tk.Entry(searchrow, textvariable=self.search_var, bg=PANEL2, fg=TEXT,
-            insertbackground=TEXT, relief="flat", font=("Segoe UI", 11))
-        self.search_entry.pack(side="left", fill="x", expand=True, ipady=12, padx=(0, 8))
+        self.search_entry = tk.Entry(searchrow, textvariable=self.search_var,
+            bg="#20283a", fg="#f5f6fb", insertbackground="white", relief="flat",
+            font=("Segoe UI", 12), highlightthickness=1, highlightbackground="#303b54",
+            highlightcolor="#8b75ff")
+        self.search_entry.pack(side="left", fill="x", expand=True, ipady=12, padx=(0, 9))
         self.search_entry.bind("<Return>", lambda e: self.search())
-        self.button(searchrow, "ИСКАТЬ", self.search, True).pack(side="left")
+        self.button(searchrow, "НАЙТИ  →", self.search, True).pack(side="left", ipady=3)
 
-        filterrow = tk.Frame(content, bg=BG)
-        filterrow.pack(fill="x", pady=(0, 9))
-        self.label(filterrow, "Формат", 9, MUTED).pack(side="left")
-        ttk.Combobox(filterrow, textvariable=self.format_var, values=["MP3", "FLAC", "OGG"],
-                     state="readonly", width=8).pack(side="left", padx=8)
-        tk.Checkbutton(filterrow, text="Только доступные для скачивания", variable=self.downloadable_only,
-            bg=BG, fg=MUTED, activebackground=BG, activeforeground=TEXT, selectcolor=PANEL2,
-            font=("Segoe UI", 9)).pack(side="left", padx=(12, 0))
-        self.label(filterrow, "Deezer показывает каталог, не файл для загрузки.", 8, MUTED).pack(side="right")
+        controls = tk.Frame(content, bg="#0b0e16")
+        controls.pack(fill="x", pady=(0, 12))
+        tk.Label(controls, text="ФОРМАТ", bg="#0b0e16", fg="#7f8aa2",
+                 font=("Segoe UI", 8, "bold")).pack(side="left", padx=(1, 7))
+        ttk.Combobox(controls, textvariable=self.format_var, values=["MP3", "FLAC", "OGG"],
+                     state="readonly", width=8).pack(side="left")
+        tk.Checkbutton(controls, text="Только доступные для скачивания",
+            variable=self.downloadable_only, bg="#0b0e16", fg="#aab4c8",
+            activebackground="#0b0e16", activeforeground="white", selectcolor="#20283a",
+            font=("Segoe UI", 9), borderwidth=0).pack(side="left", padx=18)
+        tk.Label(controls, text="Ctrl / Shift — множественный выбор",
+                 bg="#0b0e16", fg="#707c94", font=("Segoe UI", 8)).pack(side="right")
 
+        resultcard = tk.Frame(content, bg="#151b29", highlightthickness=1,
+                              highlightbackground="#263149")
+        resultcard.pack(fill="both", expand=True)
+        resulthead = tk.Frame(resultcard, bg="#151b29")
+        resulthead.pack(fill="x", padx=16, pady=(14, 10))
+        tk.Label(resulthead, text="Результаты поиска", bg="#151b29", fg="#f0f2f8",
+                 font=("Segoe UI", 12, "bold")).pack(side="left")
+        self.result_count = tk.Label(resulthead, text="ОЖИДАНИЕ ПОИСКА", bg="#20283a",
+                 fg="#aab4c8", padx=9, pady=4, font=("Segoe UI", 8, "bold"))
+        self.result_count.pack(side="right")
+        tablewrap = tk.Frame(resultcard, bg="#151b29")
+        tablewrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         columns = ("title", "artist", "source", "popularity", "availability")
-        self.tree = ttk.Treeview(content, columns=columns, show="headings", selectmode="extended")
-        headings = [("title", "ТРЕК / РЕЛИЗ"), ("artist", "ИСПОЛНИТЕЛЬ"),
-                    ("source", "ИСТОЧНИК"), ("popularity", "ПОПУЛЯРНОСТЬ"),
-                    ("availability", "ЗАГРУЗКА")]
-        for key, text in headings:
+        self.tree = ttk.Treeview(tablewrap, columns=columns, show="headings", selectmode="extended")
+        for key, text in [("title", "ТРЕК / РЕЛИЗ"), ("artist", "ИСПОЛНИТЕЛЬ"),
+                          ("source", "ИСТОЧНИК"), ("popularity", "ПОПУЛЯРНОСТЬ"),
+                          ("availability", "СТАТУС")]:
             self.tree.heading(key, text=text)
-        self.tree.column("title", width=310)
-        self.tree.column("artist", width=190)
-        self.tree.column("source", width=145, anchor="center")
-        self.tree.column("popularity", width=115, anchor="center")
-        self.tree.column("availability", width=145, anchor="center")
-        self.tree.pack(fill="both", expand=True)
+        self.tree.column("title", width=300, minwidth=180)
+        self.tree.column("artist", width=175, minwidth=120)
+        self.tree.column("source", width=130, minwidth=100, anchor="center")
+        self.tree.column("popularity", width=125, minwidth=100, anchor="center")
+        self.tree.column("availability", width=145, minwidth=115, anchor="center")
+        scrollbar = ttk.Scrollbar(tablewrap, orient="vertical", command=self.tree.yview,
+                                  style="Vertical.TScrollbar")
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.tree.tag_configure("deezer", foreground="#bcaeff")
+        self.tree.tag_configure("audius", foreground="#68d9b0")
+        self.tree.tag_configure("archive", foreground="#e7b66e")
         self.tree.bind("<Double-1>", self._open_selected)
 
-        bottom = tk.Frame(content, bg=BG)
-        bottom.pack(fill="x", pady=(11, 0))
-        self.button(bottom, "＋ В плейлист", self._add_to_playlist).pack(side="left")
-        self.button(bottom, "↓ Скачать выбранное", self._download_selected, True).pack(side="left", padx=8)
-        self.button(bottom, "Открыть источник", self._open_selected).pack(side="left")
-        self.label(bottom, "Ctrl / Shift — выбрать несколько строк.", 8, MUTED).pack(side="right", pady=10)
+        actions = tk.Frame(content, bg="#0b0e16")
+        actions.pack(fill="x", pady=(13, 0))
+        self.button(actions, "＋  В плейлист", self._add_to_playlist).pack(side="left")
+        self.button(actions, "↓  Скачать выбранное", self._download_selected, True).pack(
+            side="left", padx=9)
+        self.button(actions, "↗  Открыть источник", self._open_selected).pack(side="left")
+        tk.Label(actions, text="Скачивание в локальную папку музыки",
+                 bg="#0b0e16", fg="#77839b", font=("Segoe UI", 8)).pack(side="right", pady=11)
 
-        footer = tk.Frame(self.root, bg=PANEL, height=34)
+        footer = tk.Frame(self.root, bg="#121725", height=38)
         footer.pack(fill="x", side="bottom")
-        self.label(footer, "●", 9, GREEN).pack(side="left", padx=(15, 5), pady=7)
-        tk.Label(footer, textvariable=self.status, bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 8)).pack(side="left", pady=7)
-        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=150)
-        self.progress.pack(side="right", padx=16, pady=8)
+        footer.pack_propagate(False)
+        tk.Label(footer, text="●", bg="#121725", fg="#5bd5a0",
+                 font=("Segoe UI", 9)).pack(side="left", padx=(18, 7))
+        tk.Label(footer, textvariable=self.status, bg="#121725", fg="#9ba6bc",
+                 font=("Segoe UI", 8)).pack(side="left")
+        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=160)
+        self.progress.pack(side="right", padx=20, pady=10)
 
     def _playlist_path(self, name=None):
         name = name or self.current_playlist.get()
@@ -246,6 +328,7 @@ class App:
             messagebox.showinfo("Поиск", "Введи название трека или исполнителя.")
             return
         self.status.set("Ищу в Deezer, Audius и Internet Archive…")
+        self.result_count.config(text="ПОИСК…")
         self.progress.start(12)
         threading.Thread(target=self._search_worker, args=(term, self.downloadable_only.get()), daemon=True).start()
 
@@ -429,8 +512,9 @@ class App:
                         iid = str(i)
                         self.items[iid] = item
                         self.tree.insert("", "end", iid=iid, values=(item["title"], item["artist"], item["source"],
-                            item["pop_label"], item["availability"]))
+                            item["pop_label"], item["availability"]), tags=(item.get("kind", ""),))
                     suffix = (" · " + " | ".join(errors)) if errors else ""
+                    self.result_count.config(text=f"{len(results)} НАЙДЕНО")
                     self.status.set(f"Найдено: {len(results)}. Сначала точные совпадения, затем популярные." + suffix)
                 elif event[0] == "download_done":
                     self.progress.stop()
