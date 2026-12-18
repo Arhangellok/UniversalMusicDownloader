@@ -16,6 +16,8 @@ AUDIUS = "https://api.audius.co/v1/tracks/search"
 AUDIUS_DOWNLOAD = "https://api.audius.co/v1/tracks/"
 IA_SEARCH = "https://archive.org/advancedsearch.php"
 IA_META = "https://archive.org/metadata/"
+ITUNES_SEARCH = "https://itunes.apple.com/search"
+MUSICBRAINZ_SEARCH = "https://musicbrainz.org/ws/2/recording/"
 
 BG, PANEL, PANEL2 = "#10111a", "#191b29", "#202337"
 TEXT, MUTED, ACCENT, ACCENT2 = "#f3f4fa", "#9ca3b8", "#9b7bff", "#6d5ce7"
@@ -23,7 +25,7 @@ GREEN, ORANGE, RED = "#48d6a0", "#f0b35c", "#ef7777"
 
 
 def http_json(url, timeout=18):
-    req = urllib.request.Request(url, headers={"User-Agent": "UniversalMusicDownloader/2.0 (desktop app)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "UniversalMusicDownloader/3.0 (personal desktop music search; contact: github.com/Arhangellok/UniversalMusicDownloader)"})
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -127,7 +129,7 @@ class App:
                  font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(1, 0))
         righthead = tk.Frame(header, bg="#0b0e16")
         righthead.pack(side="right", pady=5)
-        tk.Label(righthead, text="●  3 ИСТОЧНИКА ПОДКЛЮЧЕНО", bg="#14251f", fg="#61d6a5",
+        tk.Label(righthead, text="●  5 КАТАЛОГОВ ПОИСКА", bg="#14251f", fg="#61d6a5",
                  padx=12, pady=7, font=("Segoe UI", 8, "bold")).pack(side="right")
 
         # Main two-column workspace
@@ -160,7 +162,8 @@ class App:
         sourcecard.pack(fill="x", padx=12, pady=(28, 12))
         tk.Label(sourcecard, text="ИСТОЧНИКИ", bg="#192235", fg="#8995ad",
                  font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=13, pady=(13, 9))
-        for name, detail in [("Deezer", "Каталог релизов"), ("Audius", "Доступные загрузки"),
+        for name, detail in [("Deezer", "Популярные релизы"), ("Apple Music / iTunes", "Каталог и обложки"),
+                             ("MusicBrainz", "База записей и исполнителей"), ("Audius", "Загружаемые треки"),
                              ("Internet Archive", "Архив аудио")]:
             line = tk.Frame(sourcecard, bg="#192235")
             line.pack(fill="x", padx=13, pady=4)
@@ -349,6 +352,57 @@ class App:
                     "score": score_result(term, title, artist, rank), "kind": "deezer"})
         except Exception as e:
             errors.append("Deezer: " + str(e)[:120])
+
+        # Apple iTunes Search: broad commercial catalogue with album artwork and store links.
+        try:
+            params = urllib.parse.urlencode({"term": term, "entity": "song", "limit": 35,
+                                              "country": "us", "media": "music"})
+            data = http_json(ITUNES_SEARCH + "?" + params)
+            for x in data.get("results", []):
+                title = clean_text(x.get("trackName"))
+                artist = clean_text(x.get("artistName"))
+                album = clean_text(x.get("collectionName"))
+                if not title:
+                    continue
+                rank = int(x.get("trackId") or 0) % 100000
+                found.append({"key": "itunes:" + str(x.get("trackId")), "title": title,
+                    "artist": artist, "album": album, "cover": x.get("artworkUrl100", ""),
+                    "source": "Apple / iTunes", "popularity": 0, "pop_label": "Каталог",
+                    "availability": "Открыть в магазине", "download": False,
+                    "url": x.get("trackViewUrl") or x.get("collectionViewUrl") or "",
+                    "score": score_result(term, title, artist), "kind": "itunes"})
+        except Exception as e:
+            errors.append("Apple/iTunes: " + str(e)[:120])
+
+        # MusicBrainz: open music metadata catalogue; obey its one-request-per-second policy.
+        try:
+            params = urllib.parse.urlencode({"query": term, "fmt": "json", "limit": 30})
+            data = http_json(MUSICBRAINZ_SEARCH + "?" + params, timeout=25)
+            for x in data.get("recordings", []):
+                title = clean_text(x.get("title"))
+                credits = x.get("artist-credit") or []
+                artist_parts = []
+                for credit in credits:
+                    if isinstance(credit, dict):
+                        artist_obj = credit.get("artist") or {}
+                        if artist_obj.get("name"):
+                            artist_parts.append(artist_obj["name"])
+                        if credit.get("joinphrase"):
+                            artist_parts.append(credit["joinphrase"])
+                artist = clean_text("".join(artist_parts))
+                if not title:
+                    continue
+                score = int(x.get("score") or 0)
+                mbid = str(x.get("id") or "")
+                found.append({"key": "musicbrainz:" + mbid, "title": title,
+                    "artist": artist, "source": "MusicBrainz", "popularity": score,
+                    "pop_label": f"Match {score}%" if score else "—",
+                    "availability": "Метаданные", "download": False,
+                    "url": "https://musicbrainz.org/recording/" + mbid if mbid else "https://musicbrainz.org",
+                    "score": score_result(term, title, artist) + score / 10,
+                    "kind": "musicbrainz"})
+        except Exception as e:
+            errors.append("MusicBrainz: " + str(e)[:120])
 
         # Audius: request tracks with downloads enabled, sorted by popularity.
         try:
