@@ -247,9 +247,9 @@ class App:
             return
         self.status.set("Ищу в Deezer, Audius и Internet Archive…")
         self.progress.start(12)
-        threading.Thread(target=self._search_worker, args=(term,), daemon=True).start()
+        threading.Thread(target=self._search_worker, args=(term, self.downloadable_only.get()), daemon=True).start()
 
-    def _search_worker(self, term):
+    def _search_worker(self, term, downloadable_only):
         found = []
         errors = []
         # Deezer: broad commercial catalogue metadata and popularity rank, not a download source.
@@ -304,7 +304,7 @@ class App:
                 found.append({"key": "archive:" + ident, "identifier": ident, "title": title,
                     "artist": creator, "source": "Internet Archive", "popularity": downloads,
                     "pop_label": f"{downloads:,} загрузок" if downloads else "—",
-                    "availability": "Проверить лицензию", "download": True,
+                    "availability": "Проверить лицензию", "download": False,
                     "url": "https://archive.org/details/" + urllib.parse.quote(ident, safe=""),
                     "score": score_result(term, title, creator, downloads), "kind": "archive"})
         except Exception as e:
@@ -320,7 +320,7 @@ class App:
                 unique[item["key"]] = item
         results = list(unique.values())
         results.sort(key=lambda x: (x["score"], x["popularity"]), reverse=True)
-        if self.downloadable_only.get():
+        if downloadable_only:
             results = [x for x in results if x["download"]]
         self.events.put(("search", results, errors))
 
