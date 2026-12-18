@@ -108,6 +108,10 @@ class ArchiveDownloadWorker(QThread):
         try:
             ident=self.item["identifier"]
             meta=request_json("https://archive.org/metadata/"+urllib.parse.quote(ident),timeout=30)
+            license_url=clean((meta.get("metadata") or {}).get("licenseurl")).lower()
+            rights=clean((meta.get("metadata") or {}).get("rights")).lower()
+            if not ("creativecommons.org" in license_url or "publicdomain" in license_url or "public domain" in rights):
+                raise ValueError("У записи не подтверждена лицензия Creative Commons / Public Domain")
             files=meta.get("files",[])
             candidates=[]
             for f in files:
