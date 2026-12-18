@@ -99,6 +99,19 @@ class SearchWorker(QThread):
         result.sort(key=lambda x:(x["score"],x["popularity"]),reverse=True)
         self.done.emit(result,errors)
 
+class FileDownloadWorker(QThread):
+    finished_file = Signal(int, str)
+    def __init__(self, url, path, row):
+        super().__init__(); self.url=url; self.path=path; self.row=row
+    def run(self):
+        try:
+            req=urllib.request.Request(self.url,headers={"User-Agent":"UniversalMusicStudio/4.0"})
+            with urllib.request.urlopen(req,timeout=180) as res, open(self.path,"wb") as out:
+                shutil.copyfileobj(res,out)
+            self.finished_file.emit(self.row,"Готово")
+        except Exception as e:
+            self.finished_file.emit(self.row,"Ошибка: "+str(e)[:90])
+
 class TorrentPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -171,7 +184,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle(APP); self.resize(1440,900); self.setMinimumSize(1120,720)
         HOME.mkdir(parents=True,exist_ok=True); PLAYLISTS.mkdir(parents=True,exist_ok=True)
-        self.results=[]; self.worker=None
+        self.results=[]; self.worker=None; self.download_workers=[]
         root=QWidget(); self.setCentralWidget(root); outer=QHBoxLayout(root); outer.setContentsMargins(18,18,18,18); outer.setSpacing(18)
         side=QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(235); sv=QVBoxLayout(side); sv.setContentsMargins(16,18,16,16)
         brand=QLabel("♫  UNIVERSAL\n      MUSIC STUDIO"); brand.setObjectName("brand"); sv.addWidget(brand)
@@ -273,17 +286,11 @@ class MainWindow(QMainWindow):
         return re.sub(r'[<>:"/\\|?*]','_',clean(s))[:180] or "audio"
     def direct_download(self,url,name,source):
         row=self.downloads.rowCount(); self.downloads.insertRow(row)
-        self.downloads.setItem(row,0,QTableWidgetItem(name)); self.downloads.setItem(row,1,QTableWidgetItem(source)); self.downloads.setItem(row,2,QTableWidgetItem("Загрузка…"))
-        def run():
-            try:
-                req=urllib.request.Request(url,headers={"User-Agent":"UniversalMusicStudio/4.0"})
-                with urllib.request.urlopen(req,timeout=120) as res:
-                    ext=Path(urllib.parse.urlparse(res.geturl()).path).suffix or ".mp3"
-                    path=HOME/(self.safe_name(name)+ext)
-                    with open(path,"wb") as f:shutil.copyfileobj(res,f)
-                self.downloads.item(row,2).setText("Готово")
-            except Exception as e:self.downloads.item(row,2).setText("Ошибка: "+str(e)[:70])
-        import threading; threading.Thread(target=run,daemon=True).start()
+        self.downloads.setItem(row,0,QTableWidgetItem(name)); self.downloads.setItem(row,1,QTableWidgetItem(source)); self.downloads.setItem(row,2,QTableWidgetItem("В очереди…"))
+        ext=Path(urllib.parse.urlparse(url).path).suffix or ".mp3"
+        worker=FileDownloadWorker(url,HOME/(self.safe_name(name)+ext),row)
+        worker.finished_file.connect(lambda r,status:self.downloads.setItem(r,2,QTableWidgetItem(status)))
+        self.download_workers.append(worker); worker.start()
     def archive_download(self,x):
         self.downloads.insertRow(self.downloads.rowCount()); row=self.downloads.rowCount()-1
         self.downloads.setItem(row,0,QTableWidgetItem(x["title"])); self.downloads.setItem(row,1,QTableWidgetItem("Internet Archive")); self.downloads.setItem(row,2,QTableWidgetItem("Открой страницу и проверь доступность файла"))
