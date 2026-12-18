@@ -99,6 +99,32 @@ class SearchWorker(QThread):
         result.sort(key=lambda x:(x["score"],x["popularity"]),reverse=True)
         self.done.emit(result,errors)
 
+
+class ArchiveDownloadWorker(QThread):
+    finished_file = Signal(int, str)
+    def __init__(self,item,row,destination):
+        super().__init__(); self.item=item; self.row=row; self.destination=destination
+    def run(self):
+        try:
+            ident=self.item["identifier"]
+            meta=request_json("https://archive.org/metadata/"+urllib.parse.quote(ident),timeout=30)
+            files=meta.get("files",[])
+            candidates=[]
+            for f in files:
+                name=clean(f.get("name")); low=name.lower()
+                if not name or f.get("private")=="true":continue
+                if low.endswith((".mp3",".ogg",".flac",".wav",".m4a")):
+                    candidates.append((int(f.get("size") or 0),name))
+            if not candidates:raise ValueError("На странице нет доступного аудиофайла")
+            candidates.sort(reverse=True)
+            size,name=candidates[0]
+            url="https://archive.org/download/"+urllib.parse.quote(ident,safe="")+"/"+urllib.parse.quote(name,safe="/")
+            target=self.destination/(re.sub(r'[^A-Za-z0-9._ -]','_',name)[:160] or "audio.mp3")
+            req=urllib.request.Request(url,headers={"User-Agent":"UniversalMusicStudio/4.1"})
+            with urllib.request.urlopen(req,timeout=180) as res,open(target,"wb") as out:shutil.copyfileobj(res,out)
+            self.finished_file.emit(self.row,"Готово")
+        except Exception as e:self.finished_file.emit(self.row,"Ошибка: "+str(e)[:100])
+
 class FileDownloadWorker(QThread):
     finished_file = Signal(int, str)
     def __init__(self, url, path, row):
@@ -112,99 +138,202 @@ class FileDownloadWorker(QThread):
         except Exception as e:
             self.finished_file.emit(self.row,"Ошибка: "+str(e)[:90])
 
+
+class TorrentSearchWorker(QThread):
+    done = Signal(list, list)
+    def __init__(self, query):
+        super().__init__(); self.query=query
+    def run(self):
+        rows=[]; errors=[]
+        # Internet Archive exposes downloadable torrents for items with explicit
+        # Creative Commons / public-domain licensing. No private tracker scraping.
+        try:
+            q = 'mediatype:audio AND (' + ' OR '.join(
+                'title:"'+w.replace('"','')+'"' for w in self.query.split()[:6]
+            ) + ') AND (licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)'
+            params=urllib.parse.urlencode({
+                "q":q,
+                "fl[]":["identifier","title","creator","licenseurl","downloads"],
+                "rows":40,"output":"json","sort[]":"downloads desc"
+            },doseq=True)
+            data=request_json(IA+"?"+params,timeout=35)
+            for x in data.get("response",{}).get("docs",[]):
+                ident=clean(x.get("identifier"))
+                if not ident: continue
+                title=clean(x.get("title")) or ident
+                creator=x.get("creator","")
+                if isinstance(creator,list): creator=", ".join(creator[:2])
+                rows.append({
+                    "title":title,"artist":clean(creator),"identifier":ident,
+                    "license":clean(x.get("licenseurl")),"downloads":int(x.get("downloads") or 0),
+                    "page":"https://archive.org/details/"+urllib.parse.quote(ident),
+                    "torrent":"https://archive.org/download/"+urllib.parse.quote(ident)+"/"+urllib.parse.quote(ident)+"_archive.torrent"
+                })
+        except Exception as e: errors.append("Internet Archive: "+str(e)[:140])
+        rows.sort(key=lambda x:x["downloads"],reverse=True)
+        self.done.emit(rows,errors)
+
+class TorrentFileWorker(QThread):
+    ready = Signal(str, str)
+    failed = Signal(str)
+    def __init__(self,url):
+        super().__init__(); self.url=url
+    def run(self):
+        try:
+            req=urllib.request.Request(self.url,headers={"User-Agent":"UniversalMusicStudio/4.1"})
+            with urllib.request.urlopen(req,timeout=60) as r: data=r.read()
+            if not data.startswith(b"d"): raise ValueError("Источник вернул не torrent-файл")
+            target=HOME/"Torrents"/("catalog_"+str(int(time.time()*1000))+".torrent")
+            target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(data)
+            self.ready.emit(str(target),"")
+        except Exception as e: self.failed.emit(str(e)[:160])
+
+
 class TorrentPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.session=None; self.handles=[]; self.extracted=set()
-        v=QVBoxLayout(self); v.setContentsMargins(0,0,0,0); v.setSpacing(14)
-        title=QLabel("Торрент-загрузки"); title.setObjectName("pageTitle"); v.addWidget(title)
-        desc=QLabel("Добавляй magnet-ссылки или .torrent-файлы для раздач, которые имеешь право скачивать.")
+        self.session=None; self.handles=[]; self.extracted=set(); self.search_worker=None; self.file_worker=None
+        v=QVBoxLayout(self); v.setContentsMargins(2,2,2,2); v.setSpacing(12)
+        title=QLabel("Торрент-центр"); title.setObjectName("pageTitle"); v.addWidget(title)
+        desc=QLabel("Поиск раздач с открытой лицензией и управление своей очередью.")
         desc.setObjectName("muted"); v.addWidget(desc)
+        self.tabs=QTabWidget(); v.addWidget(self.tabs,1)
+        search=QWidget(); sv=QVBoxLayout(search); sv.setContentsMargins(4,10,4,4); sv.setSpacing(10)
+        sr=QHBoxLayout(); self.search_input=QLineEdit(); self.search_input.setPlaceholderText("Название альбома, исполнителя или записи…")
+        self.search_input.returnPressed.connect(self.search_torrents)
+        sb=QPushButton("Искать раздачи"); sb.setObjectName("primary"); sb.clicked.connect(self.search_torrents)
+        sr.addWidget(self.search_input,1); sr.addWidget(sb); sv.addLayout(sr)
+        self.search_note=QLabel("Каталог: Internet Archive · показываются только записи с лицензией Creative Commons или Public Domain. Сиды для этого каталога не публикуются.")
+        self.search_note.setObjectName("muted"); self.search_note.setWordWrap(True); sv.addWidget(self.search_note)
+        self.search_table=QTableWidget(0,5); self.search_table.setHorizontalHeaderLabels(["НАЗВАНИЕ","ИСПОЛНИТЕЛЬ","ЛИЦЕНЗИЯ","ЗАГРУЗКИ","ИСТОЧНИК"])
+        self.search_table.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
+        self.search_table.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch)
+        for i in range(2,5): self.search_table.horizontalHeader().setSectionResizeMode(i,QHeaderView.ResizeToContents)
+        self.search_table.setSelectionBehavior(QAbstractItemView.SelectRows); sv.addWidget(self.search_table,1)
+        sr2=QHBoxLayout(); add_result=QPushButton("Добавить выбранную раздачу в очередь"); add_result.setObjectName("primary"); add_result.clicked.connect(self.add_search_result)
+        open_result=QPushButton("Открыть страницу источника"); open_result.clicked.connect(self.open_search_result)
+        sr2.addWidget(add_result); sr2.addWidget(open_result); sr2.addStretch(); sv.addLayout(sr2)
+        self.tabs.addTab(search,"Поиск раздач")
+        queue=QWidget(); qv=QVBoxLayout(queue); qv.setContentsMargins(4,10,4,4); qv.setSpacing(10)
         row=QHBoxLayout(); self.link=QLineEdit(); self.link.setPlaceholderText("Вставь magnet-ссылку…")
         add=QPushButton("Добавить magnet"); add.setObjectName("primary"); add.clicked.connect(self.add_magnet)
         file=QPushButton("Открыть .torrent"); file.clicked.connect(self.open_torrent)
-        row.addWidget(self.link,1); row.addWidget(add); row.addWidget(file); v.addLayout(row)
-        self.table=QTableWidget(0,5); self.table.setHorizontalHeaderLabels(["Раздача","Состояние","Прогресс","Скорость","Пиры"])
+        row.addWidget(self.link,1); row.addWidget(add); row.addWidget(file); qv.addLayout(row)
+        self.table=QTableWidget(0,5); self.table.setHorizontalHeaderLabels(["РАЗДАЧА","СОСТОЯНИЕ","ПРОГРЕСС","СКОРОСТЬ","ПИРЫ"])
         self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
         for i in range(1,5): self.table.horizontalHeader().setSectionResizeMode(i,QHeaderView.ResizeToContents)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows); v.addWidget(self.table,1)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows); qv.addWidget(self.table,1)
         actions=QHBoxLayout()
         pause=QPushButton("Пауза"); pause.clicked.connect(lambda:self.control(True))
         resume=QPushButton("Продолжить"); resume.clicked.connect(lambda:self.control(False))
         remove=QPushButton("Удалить из списка"); remove.clicked.connect(self.remove)
-        actions.addWidget(pause); actions.addWidget(resume); actions.addWidget(remove); actions.addStretch()
-        v.addLayout(actions)
+        actions.addWidget(pause); actions.addWidget(resume); actions.addWidget(remove); actions.addStretch(); qv.addLayout(actions)
+        self.tabs.addTab(queue,"Мои загрузки")
         self.timer=QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(1200)
         try:
             import libtorrent as lt
             self.lt=lt; self.session=lt.session({"listen_interfaces":"0.0.0.0:6881"})
         except Exception:
             self.lt=None
+            self.search_note.setText(self.search_note.text()+" Торрент-движок не установлен: поиск доступен, запуск загрузки — нет.")
+    def search_torrents(self):
+        q=self.search_input.text().strip()
+        if not q:return
+        self.search_note.setText("Ищем в каталоге открытых лицензий…")
+        self.search_table.setRowCount(0)
+        self.search_worker=TorrentSearchWorker(q); self.search_worker.done.connect(self.show_torrent_results); self.search_worker.start()
+    def show_torrent_results(self,items,errors):
+        self.torrent_results=items; self.search_table.setRowCount(len(items))
+        for r,x in enumerate(items):
+            license_name="Creative Commons" if "creativecommons.org" in x["license"].lower() else "Public Domain"
+            vals=[x["title"],x["artist"],license_name,f'{x["downloads"]:,}',"Internet Archive"]
+            for c,val in enumerate(vals): self.search_table.setItem(r,c,QTableWidgetItem(str(val)))
+        self.search_note.setText(f"Найдено: {len(items)} · объединённый список без дублей. "+(" | ".join(errors) if errors else "Для этого источника нет открытых данных о сидах."))
+    def open_search_result(self):
+        r=self.search_table.currentRow()
+        if 0<=r<len(getattr(self,"torrent_results",[])):
+            QDesktopServices.openUrl(QUrl(self.torrent_results[r]["page"]))
+    def add_search_result(self):
+        r=self.search_table.currentRow()
+        if not (0<=r<len(getattr(self,"torrent_results",[]))):return
+        if not self.lt:
+            QMessageBox.warning(self,"Торрент-движок","В этой сборке не найден libtorrent."); return
+        x=self.torrent_results[r]
+        self.file_worker=TorrentFileWorker(x["torrent"])
+        self.file_worker.ready.connect(lambda p,_:self.add(p))
+        self.file_worker.failed.connect(lambda e:QMessageBox.warning(self,"Не удалось получить torrent",e))
+        self.file_worker.start()
+        self.tabs.setCurrentIndex(1)
     def add_magnet(self):
         link=self.link.text().strip()
         if not link.startswith("magnet:?"): QMessageBox.warning(self,"Magnet","Проверь magnet-ссылку."); return
         self.add(link); self.link.clear()
     def open_torrent(self):
         p,_=QFileDialog.getOpenFileName(self,"Открыть торрент","","Torrent (*.torrent)")
-        if p: self.add(p)
-    def add(self, source):
+        if p:self.add(p)
+    def add(self,source):
         if not self.lt:
             QMessageBox.warning(self,"Торрент-движок","В этой сборке не найден libtorrent. Проверь установку или пересобери приложение с зависимостями."); return
         try:
             save=str(HOME/"Torrents"); Path(save).mkdir(parents=True,exist_ok=True)
-            if source.startswith("magnet:"): h=self.lt.add_magnet_uri(self.session,source,{"save_path":save})
-            else: h=self.session.add_torrent({"ti":self.lt.torrent_info(source),"save_path":save})
-            self.handles.append(h); self.table.insertRow(self.table.rowCount())
-            self.table.setItem(self.table.rowCount()-1,0,QTableWidgetItem("Получение метаданных…"))
-        except Exception as e: QMessageBox.critical(self,"Ошибка торрента",str(e))
-    def selected(self):
-        r=self.table.currentRow()
-        return self.handles[r] if 0<=r<len(self.handles) else None
+            if source.startswith("magnet:"):h=self.lt.add_magnet_uri(self.session,source,{"save_path":save})
+            else:h=self.session.add_torrent({"ti":self.lt.torrent_info(source),"save_path":save})
+            self.handles.append(h); r=self.table.rowCount(); self.table.insertRow(r)
+            self.table.setItem(r,0,QTableWidgetItem("Получение метаданных…"))
+        except Exception as e:QMessageBox.critical(self,"Ошибка торрента",str(e))
     def control(self,pause):
-        h=self.selected()
-        if h: h.pause() if pause else h.resume()
+        r=self.table.currentRow()
+        if 0<=r<len(self.handles):
+            h=self.handles[r]; h.pause() if pause else h.resume()
     def remove(self):
         r=self.table.currentRow()
         if 0<=r<len(self.handles):
             try:self.session.remove_torrent(self.handles[r])
-            except:pass
+            except Exception:pass
             self.handles.pop(r); self.table.removeRow(r)
-    def extract_archives(self, folder):
-        if not folder.exists(): return
-        try:
-            import py7zr
-        except Exception:
-            py7zr = None
+            self.extracted.clear()
+    def extract_archives(self,folder):
+        if not folder.exists():return
+        try:import py7zr
+        except Exception:py7zr=None
+        root=folder.resolve()
         for archive in list(folder.rglob("*")):
-            if not archive.is_file(): continue
+            if not archive.is_file():continue
             try:
-                if archive.suffix.lower() == ".zip":
-                    with zipfile.ZipFile(archive) as z: z.extractall(archive.parent)
-                elif archive.suffix.lower() == ".7z" and py7zr:
-                    with py7zr.SevenZipFile(archive, mode="r") as z: z.extractall(path=archive.parent)
-            except Exception:
-                pass
+                if archive.suffix.lower()==".zip":
+                    with zipfile.ZipFile(archive) as z:
+                        for member in z.infolist():
+                            target=(root/member.filename).resolve()
+                            if target==root or root in target.parents:
+                                z.extract(member,root)
+                elif archive.suffix.lower()==".7z" and py7zr:
+                    with py7zr.SevenZipFile(archive,mode="r") as z:
+                        for name in z.getnames():
+                            target=(root/name).resolve()
+                            if target==root or root in target.parents:z.extract(path=root,targets=[name])
+            except Exception:pass
     def refresh(self):
         if not self.lt:return
         for i,h in enumerate(self.handles):
             try:
-                s=h.status(); self.table.item(i,0).setText(clean(s.name) or "Торрент")
+                s=h.status()
+                self.table.setItem(i,0,QTableWidgetItem(clean(s.name) or "Торрент"))
                 self.table.setItem(i,1,QTableWidgetItem(str(s.state)))
                 self.table.setItem(i,2,QTableWidgetItem(f"{s.progress*100:.1f}%"))
                 self.table.setItem(i,3,QTableWidgetItem(f"{s.download_rate/1024:.0f} KB/s"))
                 self.table.setItem(i,4,QTableWidgetItem(str(s.num_peers)))
-                if s.progress >= 0.999 and i not in self.extracted:
-                    self.extracted.add(i)
-                    self.extract_archives(Path(s.save_path) / clean(s.name))
-            except:pass
+                key=str(s.info_hash) if hasattr(s,"info_hash") else str(i)
+                if s.progress>=0.999 and key not in self.extracted:
+                    self.extracted.add(key); self.extract_archives(Path(s.save_path)/clean(s.name))
+            except Exception:pass
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(APP); self.resize(1440,900); self.setMinimumSize(1120,720)
+        super().__init__(); self.setWindowTitle(APP); self.resize(1280,820); self.setMinimumSize(1000,650)
         HOME.mkdir(parents=True,exist_ok=True); PLAYLISTS.mkdir(parents=True,exist_ok=True)
         self.results=[]; self.worker=None; self.download_workers=[]
-        root=QWidget(); self.setCentralWidget(root); outer=QHBoxLayout(root); outer.setContentsMargins(18,18,18,18); outer.setSpacing(18)
-        side=QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(235); sv=QVBoxLayout(side); sv.setContentsMargins(16,18,16,16)
+        root=QWidget(); self.setCentralWidget(root); outer=QHBoxLayout(root); outer.setContentsMargins(12,12,12,12); outer.setSpacing(12)
+        side=QFrame(); side.setObjectName("sidebar"); side.setFixedWidth(205); sv=QVBoxLayout(side); sv.setContentsMargins(16,18,16,16)
         brand=QLabel("♫  UNIVERSAL\n      MUSIC STUDIO"); brand.setObjectName("brand"); sv.addWidget(brand)
         sv.addSpacing(25); navtitle=QLabel("WORKSPACE"); navtitle.setObjectName("eyebrow"); sv.addWidget(navtitle)
         self.nav=[]
@@ -246,7 +375,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(names.index(label))
         for b in self.nav:b.setChecked(b.text()==label)
     def make_search(self):
-        w=QWidget(); v=QVBoxLayout(w); v.setContentsMargins(10,8,10,8); v.setSpacing(14)
+        w=QWidget(); v=QVBoxLayout(w); v.setContentsMargins(8,6,8,6); v.setSpacing(10)
         v.addWidget(QLabel("Твоя музыка. Без лишних движений.",objectName="pageTitle"))
         v.addWidget(QLabel("Поиск по музыкальным каталогам с приоритетом точных совпадений.",objectName="muted"))
         row=QHBoxLayout(); self.query=QLineEdit(); self.query.setPlaceholderText("Например: Drake — God's Plan")
@@ -310,8 +439,13 @@ class MainWindow(QMainWindow):
         worker.finished_file.connect(lambda r,status:self.downloads.setItem(r,2,QTableWidgetItem(status)))
         self.download_workers.append(worker); worker.start()
     def archive_download(self,x):
-        self.downloads.insertRow(self.downloads.rowCount()); row=self.downloads.rowCount()-1
-        self.downloads.setItem(row,0,QTableWidgetItem(x["title"])); self.downloads.setItem(row,1,QTableWidgetItem("Internet Archive")); self.downloads.setItem(row,2,QTableWidgetItem("Открой страницу и проверь доступность файла"))
+        row=self.downloads.rowCount(); self.downloads.insertRow(row)
+        self.downloads.setItem(row,0,QTableWidgetItem(x["title"]))
+        self.downloads.setItem(row,1,QTableWidgetItem("Internet Archive"))
+        self.downloads.setItem(row,2,QTableWidgetItem("Проверка файлов…"))
+        worker=ArchiveDownloadWorker(x,row,HOME)
+        worker.finished_file.connect(lambda r,status:self.downloads.setItem(r,2,QTableWidgetItem(status)))
+        self.download_workers.append(worker); worker.start()
     def refresh_playlists(self):
         if hasattr(self,"pl_list"):
             self.pl_list.clear()
