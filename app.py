@@ -356,7 +356,7 @@ class App:
         # Apple iTunes Search: broad commercial catalogue with album artwork and store links.
         try:
             params = urllib.parse.urlencode({"term": term, "entity": "song", "limit": 35,
-                                              "country": "us", "media": "music"})
+                                              "country": "de", "media": "music"})
             data = http_json(ITUNES_SEARCH + "?" + params)
             for x in data.get("results", []):
                 title = clean_text(x.get("trackName"))
