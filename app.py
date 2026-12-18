@@ -115,7 +115,7 @@ class FileDownloadWorker(QThread):
 class TorrentPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.session=None; self.handles=[]
+        self.session=None; self.handles=[]; self.extracted=set()
         v=QVBoxLayout(self); v.setContentsMargins(0,0,0,0); v.setSpacing(14)
         title=QLabel("Торрент-загрузки"); title.setObjectName("pageTitle"); v.addWidget(title)
         desc=QLabel("Добавляй magnet-ссылки или .torrent-файлы для раздач, которые имеешь право скачивать.")
@@ -169,6 +169,21 @@ class TorrentPanel(QWidget):
             try:self.session.remove_torrent(self.handles[r])
             except:pass
             self.handles.pop(r); self.table.removeRow(r)
+    def extract_archives(self, folder):
+        if not folder.exists(): return
+        try:
+            import py7zr
+        except Exception:
+            py7zr = None
+        for archive in list(folder.rglob("*")):
+            if not archive.is_file(): continue
+            try:
+                if archive.suffix.lower() == ".zip":
+                    with zipfile.ZipFile(archive) as z: z.extractall(archive.parent)
+                elif archive.suffix.lower() == ".7z" and py7zr:
+                    with py7zr.SevenZipFile(archive, mode="r") as z: z.extractall(path=archive.parent)
+            except Exception:
+                pass
     def refresh(self):
         if not self.lt:return
         for i,h in enumerate(self.handles):
@@ -178,6 +193,9 @@ class TorrentPanel(QWidget):
                 self.table.setItem(i,2,QTableWidgetItem(f"{s.progress*100:.1f}%"))
                 self.table.setItem(i,3,QTableWidgetItem(f"{s.download_rate/1024:.0f} KB/s"))
                 self.table.setItem(i,4,QTableWidgetItem(str(s.num_peers)))
+                if s.progress >= 0.999 and i not in self.extracted:
+                    self.extracted.add(i)
+                    self.extract_archives(Path(s.save_path) / clean(s.name))
             except:pass
 
 class MainWindow(QMainWindow):
