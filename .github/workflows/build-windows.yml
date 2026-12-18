@@ -20,14 +20,13 @@ jobs:
           python-version: "3.11"
       - name: Install core dependencies
         run: python -m pip install --upgrade pip PySide6 pyinstaller py7zr
-      - name: Install libtorrent (optional Windows wheel)
-        continue-on-error: true
+      - name: Install torrent engine
         run: python -m pip install libtorrent
       - name: Build executable
         shell: pwsh
         run: |
-          $args = @("--noconfirm", "--clean", "--onefile", "--windowed", "--name", "UniversalMusicDownloader", "--collect-all", "PySide6", "--collect-all", "shiboken6")
-          python -m PyInstaller @args app.py
+          $pyinstallerArgs = @("--noconfirm", "--clean", "--onefile", "--windowed", "--name", "UniversalMusicDownloader", "--collect-all", "PySide6", "--collect-all", "shiboken6")
+          python -m PyInstaller @pyinstallerArgs --hidden-import=libtorrent --collect-all=libtorrent app.py
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
